@@ -1,6 +1,8 @@
 """scripts/model_quality runs model-written code: inside an OS sandbox, never with the user's full permissions."""
 import importlib.util
 import os
+import socket
+import subprocess
 import sys
 
 import pytest
@@ -27,9 +29,19 @@ def test_generated_code_is_sandboxed(tmp_path, monkeypatch):
     # pathlib passes the DENY regex: only the sandbox stops the write
     ok, note = ev.run_tests(f"from pathlib import Path\nPath({str(target)!r}).write_text('x')", ["True"])
     assert not ok and not target.exists(), note
-    # TEST-NET-3 (RFC 5737): no route either way; the sandbox refuses the socket before any packet
-    net = "import importlib\nimportlib.import_module('soc' + 'ket').create_connection(('203.0.113.1', 53), 2)"
-    assert not ev.run_tests(net, ["True"])[0]
+    # the network probe dials a listener of the test's own: it connects without the sandbox (so the probe is real) and
+    # must not with it ('soc' + 'ket' gets past the DENY regex, so only the sandbox can stop it)
+    with socket.socket() as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen()
+        srv.settimeout(3)
+        net = ("import importlib\nimportlib.import_module('soc' + 'ket').create_connection(('127.0.0.1', "
+               f"{srv.getsockname()[1]}), 2)")
+        subprocess.run([sys.executable, "-I", "-c", net], check=True, timeout=10)
+        srv.accept()[0].close()
+        assert not ev.run_tests(net, ["True"])[0]
+        with pytest.raises(socket.timeout):
+            srv.accept()  # nothing reached the listener
     home = os.path.realpath(os.path.expanduser("~"))
     py = os.path.realpath(sys.prefix) + os.sep
     # an entry of the home directory that the Python install (allowed in) is not under

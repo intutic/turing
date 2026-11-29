@@ -40,7 +40,11 @@ class _Request:
         self.error: Optional[BaseException] = None
         self.cancelled = False
         self.arrival = time.time()
-        self.first_token_time: Optional[float] = None
+        self.first_token_time: Optional[float] = None  # perf_counter: the engine's TTFT
+        # wall-clock times, as ContinuousBatchEngine's requests carry them (Ollama's durations read these)
+        self.created_at: float = self.arrival
+        self.first_token_at: Optional[float] = None
+        self.finished_at: Optional[float] = None
         self.media = None  # (prompt text with media markers, encoded images) when the request has images
         self.prompt_positions: Optional[int] = None  # positions the prompt took, images included
         self.output_queue: asyncio.Queue = asyncio.Queue()
@@ -275,6 +279,7 @@ class LlamaCppEngine:
             except BaseException as e:  # reported to the request's stream, the engine keeps serving
                 req.error = e
             finally:
+                req.finished_at = time.time()
                 self.running_batch.remove(req)
                 self._completed += 1
                 loop.call_soon(req.output_queue.put_nowait, None)
@@ -329,7 +334,7 @@ class LlamaCppEngine:
                     self._finish(r, seq, free, reserved)
                     continue
                 if r.first_token_time is None:
-                    r.first_token_time = now
+                    r.first_token_time, r.first_token_at = now, time.time()
                     self._ttft.append((now - r.start) * 1000)
                 else:
                     self._itl.append((now - r.last) * 1000)
@@ -351,6 +356,7 @@ class LlamaCppEngine:
         reserved.pop(r, None)
         self.running_batch.remove(r)
         self._completed += 1
+        r.finished_at = time.time()
         if r.finish_reason is None:
             r.finish_reason = "stop"
         r.output_queue.put_nowait(None)
@@ -369,7 +375,7 @@ class LlamaCppEngine:
                 return False
             now = time.perf_counter()
             if req.first_token_time is None:
-                req.first_token_time = now
+                req.first_token_time, req.first_token_at = now, time.time()
                 self._ttft.append((now - t0) * 1000)
             else:
                 self._itl.append((now - last[0]) * 1000)

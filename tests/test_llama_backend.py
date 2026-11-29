@@ -130,6 +130,30 @@ def test_libllama_engine_serves_the_http_api(tmp_path):
         asyncio.run(engine.add_request(list(range(8)), 1000))  # the engine's own check, under the HTTP layer's
 
 
+def test_token_ids_outside_the_vocabulary_are_refused(tmp_path):
+    """Ollama's /api/generate takes a client's `context` as token ids: one outside [0, n_vocab) is a 400 before the
+    response starts, and libllama's entry points refuse it too, instead of reading past the embedding table."""
+    from fastapi.testclient import TestClient
+    from turing.serving.server import create_app
+    hf, tok, engine = _engine(tmp_path)
+    V = engine.llm.n_vocab
+    with TestClient(create_app(engine, admission=False, lanes=False)) as client:
+        for bad in ([2147483647], [-1], [V]):
+            for stream in (False, True):
+                r = client.post("/api/generate", json={"model": "tiny", "prompt": "hi", "raw": True, "context": bad,
+                                                       "stream": stream, "options": {"num_predict": 2}})
+                assert r.status_code == 400 and "vocab" in r.json()["error"], (bad, stream, r.text)
+        ok = client.post("/api/generate", json={"model": "tiny", "prompt": "hi", "raw": True, "context": [1, 2],
+                                                "stream": False, "options": {"num_predict": 2}})
+        assert ok.status_code == 200, ok.text  # it failed reading Ollama's timings off the libllama request
+        body = ok.json()
+        assert body["done"] and body["eval_count"] >= 1 and body["total_duration"] >= body["eval_duration"] > 0
+    for call in (lambda: engine.llm.eval([V]), lambda: engine.llm.prefill([1, -5]), lambda: engine.llm.piece(V),
+                 lambda: engine.llm.step([0], [[V + 7]], [0])):
+        with pytest.raises(ValueError, match="vocabulary"):
+            call()
+
+
 def test_libllama_engine_queue_is_bounded(tmp_path):
     """Requests run one at a time, so the rest wait: past max_waiting a new one gets 503 with Retry-After instead of
     queueing without limit (each waiting request holds its prompt, an image request up to 160 MB of images)."""

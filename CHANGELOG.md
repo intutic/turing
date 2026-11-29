@@ -52,6 +52,8 @@ All notable changes to this project are documented here. The format follows
   the weights (17 GB for Gemma 4) beside the first, then failed.
 - A forced tool call (`tool_choice` required or named) of Qwen3.5 / 3.6 or Gemma 4 streamed its JSON as text before
   returning it as `tool_calls`; it is held back as for the other formats.
+- Ollama's `/api/generate` on the libllama backend failed after generating: its durations read timing fields the
+  backend's requests did not have. They now carry them.
 
 ### Security
 - Images on the libllama backend: PNG, JPEG or GIF only, at most 4096 x 4096 pixels (read from the header before
@@ -59,6 +61,9 @@ All notable changes to this project are documented here. The format follows
   gigabytes, and bytes libmtmd's image decoder could not read went to its video decoder, which runs `ffprobe` where it
   is installed. Images are now decoded with stb_image directly. An image prompt is checked against the context,
   image positions included, before the response starts. A base64 image's length is checked before it is decoded.
+- Prompt token ids outside the model's vocabulary are a 400 on every API before the response starts, and the
+  libllama backend's C++ entry points refuse them too. Ollama's `/api/generate` passed a client's `context` ids
+  through unchecked.
 - The libllama backend's queue is bounded: past 64 waiting requests, or 4 image requests (each holding up to
   160 MB of images), a new request gets 503 with Retry-After, as Turing's own engine does past `max_waiting`.
 - `scripts/model_quality` runs model-written code inside an OS sandbox (macOS `sandbox-exec`, Linux bubblewrap): no

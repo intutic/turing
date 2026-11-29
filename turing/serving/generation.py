@@ -496,6 +496,9 @@ async def start(engine: ContinuousBatchEngine, prompt_ids: List[int], params: Ge
     tok = engine.tokenizer
     eos = engine.eos_token_ids
     vocab = engine.model_config.vocab_size
+    # ids a client sent (Ollama's context, completion prompts) reach the embedding lookup: refuse any outside it
+    if not all(isinstance(t, int) and 0 <= t < vocab for t in prompt_ids):
+        raise bad_request(f"prompt token ids must be integers in [0, {vocab}), the model's vocabulary")
     stop = params.stop
     if isinstance(stop, str):
         params.stop = [stop]

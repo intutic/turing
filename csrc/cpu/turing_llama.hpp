@@ -145,7 +145,15 @@ public:
             throw std::runtime_error("tokenize failed");
         return out;
     }
+    // A caller's token ids index the embedding table: refuse any outside the vocabulary.
+    void check_tokens(const std::vector<int>& tokens) const {
+        for (int t : tokens)
+            if (t < 0 || t >= n_vocab())
+                throw std::invalid_argument("token id " + std::to_string(t) + " is outside the vocabulary [0, " +
+                                            std::to_string(n_vocab()) + ")");
+    }
     std::string piece(int token, bool special = true) const {
+        check_tokens({token});
         char buf[256];
         int n = llama_token_to_piece(vocab_, token, buf, sizeof(buf), 0, special);
         if (n < 0) throw std::runtime_error("token_to_piece failed");
@@ -177,6 +185,7 @@ public:
             llama_batch_ext_clear(batch_);
             n = 0;
         };
+        for (const auto& t : tokens) check_tokens(t);
         for (size_t i = 0; i < seqs.size(); ++i) {
             if (tokens[i].empty()) throw std::invalid_argument("step: a sequence with no tokens");
             for (size_t j = 0; j < tokens[i].size(); ++j) {
@@ -214,6 +223,7 @@ public:
     // Append tokens after the cached ones; logits of the last token ([n_vocab]) or of every token ([n, n_vocab]).
     std::vector<float> eval(const std::vector<int>& tokens, bool all_logits = false) {
         if (tokens.empty()) throw std::invalid_argument("eval needs at least one token");
+        check_tokens(tokens);
         if (n_past() + static_cast<int>(tokens.size()) > n_ctx()) throw std::length_error("context is full");
         const size_t V = static_cast<size_t>(n_vocab());
         const size_t step = llama_n_batch(ctx_);  // libllama caps the requested n_batch at n_ctx
@@ -224,6 +234,7 @@ public:
             llama_batch_ext_clear(batch_);
             for (size_t i = c0; i < c1; ++i) {
                 const int32_t idx = llama_batch_ext_add_token(batch_, 0, tokens[i]);
+                if (idx < 0) throw std::runtime_error("eval: batch add failed (" + std::to_string(idx) + ")");
                 const llama_pos pos = static_cast<llama_pos>(n_past() + (i - c0));
                 llama_batch_ext_set_pos(batch_, idx, &pos);
                 if (all_logits || i + 1 == tokens.size()) llama_batch_ext_set_output_logits(batch_, idx, true);
