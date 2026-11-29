@@ -184,7 +184,7 @@ ext_modules = [
 
 setup(
     name="turing-engine",
-    version="2.2.0",
+    version="2.2.1",
 
     author="Ishan Gupta",
     author_email="support@intutic.ai",

@@ -20,7 +20,7 @@ every KV-cache or quantization change costs on real models.
 [![Docs: Live](https://img.shields.io/badge/Documentation-intutic.github.io%2Fturing-blue.svg)](https://intutic.github.io/turing/)
 [![PyPI: turing-engine](https://img.shields.io/pypi/v/turing-engine.svg)](https://pypi.org/project/turing-engine/)
 [![Python 3.10–3.13](https://img.shields.io/badge/Python-3.10–3.13-blue.svg)](https://pypi.org/project/turing-engine/)
-[![Release: v2.2.0](https://img.shields.io/badge/Release-v2.2.0-blue.svg)](CHANGELOG.md)
+[![Release: v2.2.1](https://img.shields.io/badge/Release-v2.2.1-blue.svg)](CHANGELOG.md)
 [![License: BSL 1.1](https://img.shields.io/badge/License-BSL%201.1-green.svg)](LICENSE)
 [![Tests: 1507](https://img.shields.io/badge/Tests-1507-brightgreen.svg)](https://github.com/intutic/turing/actions)
 
@@ -64,8 +64,8 @@ C++20 compiler. From a clone: `pip install -e .`.
 
 Or run the server in Docker ([docs/docker.md](docs/docker.md)):
 ```bash
-docker run --rm -p 127.0.0.1:8000:8000 ghcr.io/intutic/turing:v2.2.0 --model smollm2
-docker run --rm --gpus all -p 127.0.0.1:8000:8000 ghcr.io/intutic/turing:v2.2.0-cuda --model Qwen/Qwen2.5-7B-Instruct --device cuda
+docker run --rm -p 127.0.0.1:8000:8000 ghcr.io/intutic/turing:v2.2.1 --model smollm2
+docker run --rm --gpus all -p 127.0.0.1:8000:8000 ghcr.io/intutic/turing:v2.2.1-cuda --model Qwen/Qwen2.5-7B-Instruct --device cuda
 ```
 
 ### 2. Chat in the terminal
