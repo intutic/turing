@@ -1,0 +1,15 @@
+diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
+index d8cd441..516ba96 100644
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -341,7 +341,9 @@ static void llama_sampler_top_k_impl(llama_token_data_array * cur_p, int32_t k)
+ static uint32_t get_rng_seed(uint32_t seed) {
+     if (seed == LLAMA_DEFAULT_SEED) {
+         // use system clock if std::random_device is not a true RNG
+-        static bool is_rd_prng = std::random_device().entropy() == 0;
++        // Turing: entropy() needs libstdc++'s GLIBCXX_3.4.25, newer than a manylinux_2_28 wheel may use; the platforms
++        // Turing builds for (glibc, Apple) have a non-deterministic std::random_device
++        static bool is_rd_prng = false;
+         if (is_rd_prng) {
+             return (uint32_t) std::chrono::system_clock::now().time_since_epoch().count();
+         }

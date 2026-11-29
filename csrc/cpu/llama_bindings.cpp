@@ -20,7 +20,7 @@ PYBIND11_MODULE(turing_llama, m) {
         [] {
             llama_log_set([](ggml_log_level l, const char* t, void*) { if (l == GGML_LOG_LEVEL_ERROR) std::fputs(t, stderr); },
                           nullptr);  // the Metal device's start-up lines otherwise
-            llama_backend_init();
+            turing::init_backends();
             std::vector<std::string> out;
             for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
                 ggml_backend_dev_t d = ggml_backend_dev_get(i);

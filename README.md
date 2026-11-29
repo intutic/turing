@@ -12,7 +12,7 @@ every KV-cache or quantization change costs on real models.
 * **Checked against HuggingFace.** Logits match on 16 model types, and 13 GGUF files agree with llama.cpp.
 * **OpenAI, Anthropic and Ollama APIs on one port**, plus LangChain, LlamaIndex and LiteLLM clients.
 * **Runs where you work.** NVIDIA GPUs, Apple Silicon, x86 and ARM CPUs; pip, Docker, Helm or KServe.
-* **A CPU backend on llama.cpp** (`turing serve --backend libllama`, built from source): GGUF models on CPUs and
+* **A CPU backend on llama.cpp** (`turing serve --backend libllama`): GGUF models on CPUs and
   Apple GPUs behind the same APIs, including MoE models larger than RAM ([CPU backend](docs/cpu_backend.md)).
 * **Small enough to change.** Paged KV, Triton kernels, GPTQ and speculative decoding in a few Python modules, with
   the eval scripts to measure a change.
@@ -58,8 +58,9 @@ Everything else, with the measurements behind it, is in the [changelog](CHANGELO
 pip install turing-engine                  # Python 3.10–3.13
 pip install "turing-engine[structured]"    # optional: JSON-schema and tool_choice enforcement (llguidance)
 ```
-Wheels with the C++ extension are built for Linux x86_64 and aarch64 and macOS arm64; elsewhere (Windows, Intel
-Macs) pip builds it from the source package, which needs a C++20 compiler. From a clone: `pip install -e .`.
+Wheels with the C++ extension and the libllama backend are built for Linux x86_64 and aarch64 and macOS arm64 (13.3
+or later); elsewhere (Windows, Intel Macs, older macOS) pip builds the extension from the source package, which needs a
+C++20 compiler. From a clone: `pip install -e .`.
 
 Or run the server in Docker ([docs/docker.md](docs/docker.md)):
 ```bash

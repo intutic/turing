@@ -8,7 +8,7 @@ Install Turing Engine, chat with a model in the terminal, then serve it over the
 
 === "pip"
     ```bash
-    pip install turing-engine                  # Python 3.10–3.13; wheels for Linux x86_64/aarch64 and macOS arm64
+    pip install turing-engine                  # Python 3.10–3.13; wheels for Linux x86_64/aarch64 and macOS arm64 (13.3+)
     pip install "turing-engine[structured]"    # optional: JSON schema / tool_choice enforcement (llguidance)
     ```
 

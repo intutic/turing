@@ -33,8 +33,30 @@
 #if !defined(_WIN32)
 #include "cpu/turing_expert_readahead.hpp"
 #endif
+#if defined(GGML_BACKEND_DL) && !defined(_WIN32)
+#include <dlfcn.h>
+#endif
 
 namespace turing {
+
+// libllama's backends, once per process. A portable build (TURING_LLAMA_PORTABLE: wheels, images) links none in: ggml's
+// CPU variants (and Metal) are modules beside this library, and ggml's own search looks beside the executable, which
+// for Python is the interpreter.
+inline void init_backends() {
+    static const bool once = [] {
+        llama_backend_init();
+#if defined(GGML_BACKEND_DL) && !defined(_WIN32)
+        Dl_info info{};
+        if (ggml_backend_dev_count() == 0 && dladdr(reinterpret_cast<void*>(&init_backends), &info) && info.dli_fname) {
+            const std::string path(info.dli_fname);
+            ggml_backend_load_all_from_path(path.substr(0, path.find_last_of('/')).c_str());
+            if (ggml_backend_dev_count() == 0) throw std::runtime_error("libllama found no ggml backend beside " + path);
+        }
+#endif
+        return true;
+    }();
+    (void)once;
+}
 
 struct LlamaOptions {
     int n_ctx = 4096;
@@ -62,9 +84,8 @@ struct LlamaOptions {
 class TuringLlama {
 public:
     TuringLlama(const std::string& path, const LlamaOptions& opt) : opt_(opt) {
-        static const bool once = [] { llama_backend_init(); return true; }();
-        (void)once;
-        llama_log_set(opt.verbose ? nullptr : &quiet_log, nullptr);
+        llama_log_set(opt.verbose ? nullptr : &quiet_log, nullptr);  // before the backends load: their start-up lines
+        init_backends();
         llama_model_params mp = llama_model_default_params();
         mp.n_gpu_layers = opt.n_gpu_layers;
         mp.load_mode = opt.use_mmap ? LLAMA_LOAD_MODE_MMAP : LLAMA_LOAD_MODE_NONE;

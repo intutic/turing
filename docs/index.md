@@ -60,7 +60,7 @@ client, `langchain-turing` or `llama-index-llms-turing`. More in the [quickstart
   drop to 0.6–2.4% unless layer 0 is excluded by hand ([benchmarks §2](benchmarks.md#2-kv-cache-quality-and-the-layers-it-keeps)).
 * **Measured correctness.** HuggingFace parity for 16 model types in the tests, 13 of them also on real checkpoints;
   13 real GGUF files agree with llama.cpp ([models & hardware](models_and_hardware.md)).
-* **A CPU backend on llama.cpp** (`turing serve --backend libllama`, built from source): GGUF models on CPUs and
+* **A CPU backend on llama.cpp** (`turing serve --backend libllama`): GGUF models on CPUs and
   Apple GPUs behind the same APIs, including MoE models larger than RAM ([CPU backend](cpu_backend.md)).
 * **Evals that run any idea against real models**: KV and weight quality (`scripts/eval_kv_quality.py`), GSM8K and
   pass-key retrieval through the engine, and head-to-head benchmarks against vLLM and llama.cpp.

@@ -100,6 +100,10 @@ jobs:
         run: python -c "from transformers import AutoTokenizer; AutoTokenizer.from_pretrained('HuggingFaceTB/SmolLM2-135M-Instruct')"
       - name: Backend tests
         run: python -W error -m pytest tests/test_llama_backend.py tests/test_gguf_parity.py tests/test_teal_bench_parity.py -v
+      - name: The wheels' portable build (CPU variants loaded at run time) and its tests
+        run: |
+          TURING_BUILD_LLAMA=1 TURING_LLAMA_PORTABLE=1 python setup.py build_ext --inplace
+          python -W error -m pytest tests/test_llama_backend.py -v
 
   # AVX2 build on Intel macOS. Build-only: PyTorch publishes no macOS x86_64 wheels past 2.2, older than the
   # suite needs. (macos-13, the previous Intel image, is retired; macos-15-intel is its replacement.)

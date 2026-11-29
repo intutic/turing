@@ -59,3 +59,7 @@ docker build -f deploy/Dockerfile --build-arg TORCH_INDEX=https://download.pytor
 
 The build compiles the C++ extension into a wheel in a first stage, so the CPU image carries no compiler. The CUDA
 image carries `gcc`: Triton compiles its kernels on the GPU node at their first use and needs it.
+
+The published images install the release's own wheels instead (the release workflow passes them with
+`--build-context wheels=<dir>`), so they include [the libllama backend](cpu_backend.md); a local build from source
+does not.
