@@ -25,7 +25,8 @@ TURING_BUILD_LLAMA=1 TURING_BUILD_LLAMA_METAL=1 python setup.py build_ext --inpl
 ```
 
 The build needs CMake. It applies `third_party/patches/` to the submodule when CMake configures, and on ARM it
-fetches ARM's KleidiAI kernels. `TURING_LLAMA_PORTABLE=1` makes the wheels' portable build instead.
+fetches ARM's KleidiAI kernels. `TURING_LLAMA_PORTABLE=1` makes the wheels' portable build instead (on ARM Linux it
+needs GCC 14 or later, for the SME variants).
 `python -c "from turing import turing_llama; print(turing_llama.gpu_devices())"` lists the GPUs a build can use (empty
 without Metal).
 

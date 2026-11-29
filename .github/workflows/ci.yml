@@ -102,6 +102,10 @@ jobs:
         run: python -W error -m pytest tests/test_llama_backend.py tests/test_gguf_parity.py tests/test_teal_bench_parity.py -v
       - name: The wheels' portable build (CPU variants loaded at run time) and its tests
         run: |
+          if [ "$RUNNER_OS" = Linux ]; then  # GCC 13 rejects the armv9.2 variants' +sme; the wheels build with GCC 14 too
+            command -v g++-14 >/dev/null || { sudo apt-get update && sudo apt-get install -y g++-14; }
+            export CC=gcc-14 CXX=g++-14
+          fi
           TURING_BUILD_LLAMA=1 TURING_LLAMA_PORTABLE=1 python setup.py build_ext --inplace
           python -W error -m pytest tests/test_llama_backend.py -v
 
