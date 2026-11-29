@@ -177,6 +177,33 @@ def test_expert_readahead_is_exact_and_reads_the_chosen_experts(tmp_path, check_
     assert plain.readahead_stats()["calls"] == 0
 
 
+def test_expert_readahead_reads_an_expert_tensor_that_ends_the_file(tmp_path):
+    """The file's size is not a multiple of the page size: the read-ahead's residency check and reads cover its partial
+    last page (they stopped a page short, and mincore wrote one byte past its vector)."""
+    import os
+    import gguf
+    # every expert chosen at every token, so the bytes read are known: each expert's range out to whole pages
+    path = _write_gguf(str(tmp_path / "moe.gguf"), _hf_model("qwen3_moe", num_experts_per_tok=4), merges=True,
+                       last="blk.1.ffn_down_exps.weight")
+    size, page = os.path.getsize(path), os.sysconf("SC_PAGE_SIZE")
+    assert size % page  # a partial last page
+    plain, ra = _llama(path, repack=False), _llama(path, repack=False, readahead=True, readahead_check_resident=False,
+                                                    readahead_adaptive=False)
+    got = [torch.from_numpy(ra.eval(PROMPT))] + [torch.from_numpy(ra.eval([t])) for t in DECODE]
+    want = [torch.from_numpy(plain.eval(PROMPT))] + [torch.from_numpy(plain.eval([t])) for t in DECODE]
+    assert all(torch.equal(g, w) for g, w in zip(got, want))
+    per_call = 0
+    for t in gguf.GGUFReader(path).tensors:
+        if t.name.endswith("_exps.weight"):
+            n = int(t.shape[-1])
+            for e in range(n):
+                off = int(t.data_offset) + e * (int(t.n_bytes) // n)
+                end = min(size, -(-(off + int(t.n_bytes) // n) // page) * page)
+                per_call += end - off // page * page
+    s = ra.readahead_stats()
+    assert s["bytes_read"] == per_call * (1 + len(DECODE))  # forced to read: the last page's bytes included
+
+
 def test_expert_readahead_needs_the_mapped_file(tmp_path):
     path = _write_gguf(str(tmp_path / "moe.gguf"), _hf_model("qwen3_moe"), merges=True)
     with pytest.raises(ValueError):

@@ -62,6 +62,10 @@ def _text(content: Any) -> str:
 
 
 MAX_IMAGE_BYTES = 20 << 20
+MAX_IMAGE_PIXELS = 4096 * 4096  # decoded RGB: 48 MiB an image; the header is checked before decoding
+MAX_IMAGES = 8  # a request's images are decoded and held together
+# PNG, JPEG and GIF, the formats the libllama backend decodes (stb_image); anything else is refused here
+_IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
 
 
 def _image_bytes(part: Dict[str, Any]) -> bytes:
@@ -83,6 +87,8 @@ def _image_bytes(part: Dict[str, Any]) -> bytes:
         raise bad_request("an image is empty")
     if len(raw) > MAX_IMAGE_BYTES:
         raise bad_request(f"an image is {len(raw)} bytes; at most {MAX_IMAGE_BYTES}")
+    if not raw.startswith(_IMAGE_MAGIC):
+        raise bad_request("images must be PNG, JPEG or GIF")
     return raw
 
 
@@ -97,6 +103,8 @@ def openai_media_messages(messages: List[Dict[str, Any]], marker: str) -> Tuple[
             parts = []
             for p in content:
                 if isinstance(p, dict) and p.get("type") in ("image_url", "input_image"):
+                    if len(images) == MAX_IMAGES:
+                        raise bad_request(f"a request carries at most {MAX_IMAGES} images")
                     images.append(_image_bytes(p))
                     parts.append({"type": "text", "text": marker})
                 else:
@@ -276,9 +284,10 @@ class ToolGate:
     """Holds content back from the stream once it may be a tool call (a call tag, or a JSON object opening the
     answer for the bare-JSON format), so calls are emitted parsed rather than as text."""
 
-    def __init__(self, fmt: str):
+    def __init__(self, fmt: str, forced: bool = False):
         self.marks = [HERMES_OPEN, MISTRAL_MARK, QWEN_FUNCTION, GEMMA_OPEN]
-        self.bare_json = fmt in ("llama", "inkling")
+        # forced: tool_choice required or named, whose grammar makes the qwen_xml / gemma call bare JSON (call_grammar)
+        self.bare_json = fmt in ("llama", "inkling") or (forced and fmt not in ("hermes", "mistral"))
         self.released = ""
         self.buf = ""
         self.holding = False
@@ -354,10 +363,11 @@ class Generation:
     ("stop" | "length" | "tool_calls"), stop_sequence, tool_calls, completion_tokens and schema_error are set."""
 
     def __init__(self, engine, req, params: GenerationParams, prompt_ids: List[int], in_thinking: bool,
-                 constraint: Optional[GrammarConstraint], tool_fmt: Optional[str]):
+                 constraint: Optional[GrammarConstraint], tool_fmt: Optional[str], forced_call: bool = False):
         self.engine, self.req, self.params = engine, req, params
         self.prompt_ids = prompt_ids
         self.constraint = constraint
+        self.forced_call = forced_call
         self.reasoning = ReasoningStreamFilter(in_thinking) if params.reasoning and \
             think_token_ids(engine.tokenizer) is not None else None
         channels = channel_token_ids(engine.tokenizer) if params.reasoning and self.reasoning is None else None
@@ -416,7 +426,7 @@ class Generation:
     async def events(self) -> AsyncIterator[Tuple[str, str]]:
         detok = Detokenizer(self.engine)
         stops = StopStrings(self.params.stop)
-        gate = ToolGate(self.tool_fmt) if self.tool_fmt else None
+        gate = ToolGate(self.tool_fmt, self.forced_call) if self.tool_fmt else None
         stream = self.engine.stream_request(self.req)
         part = "content"
         try:
@@ -497,9 +507,10 @@ async def start(engine: ContinuousBatchEngine, prompt_ids: List[int], params: Ge
     choice = normalize_tool_choice(params.tool_choice)
     tools = params.tools if choice != "none" else None
     fmt = tool_format(getattr(tok, "chat_template", None)) if tools else None
+    forced_call = bool(tools) and (choice == "required" or isinstance(choice, dict))
     try:
         constraint = None
-        if tools and (choice == "required" or isinstance(choice, dict)):
+        if forced_call:
             name = choice["name"] if isinstance(choice, dict) else None
             constraint = GrammarConstraint(tok, vocab, eos, lark=call_grammar(tools, fmt, tok, name))
         elif params.schema is not None:
@@ -542,7 +553,7 @@ async def start(engine: ContinuousBatchEngine, prompt_ids: List[int], params: Ge
         top_k=params.top_k if params.top_k is not None and params.top_k > 0 else 0,
         top_p=params.top_p if params.top_p is not None else 1.0, draft_tokens=params.draft_tokens,
         lane=params.lane, prefix_kv=prefix_kv, logits_processor=processor, adapter=params.adapter)
-    return Generation(engine, req, params, prompt_ids, in_thinking, constraint, fmt)
+    return Generation(engine, req, params, prompt_ids, in_thinking, constraint, fmt, forced_call)
 
 
 def prefill(engine: ContinuousBatchEngine, tokens: List[int]) -> KVCache:

@@ -28,5 +28,6 @@ third_party/llama.cpp/ : llama.cpp (libllama, ggml and libmtmd), the libllama ba
   Turing Engine modifies it at configure time with third_party/patches/ (0001: BitNet-b1.58-2B-4T in its converter,
   gguf-py tensor mapping and src/models/bitnet.cpp).
   It bundles code under its own licenses: nlohmann/json (MIT, third_party/llama.cpp/licenses/LICENSE-jsonhpp),
-  stb_image (public domain or MIT) and miniaudio (public domain or MIT-0) in libmtmd. On ARM, the build fetches ARM's
+  stb_image (public domain or MIT; libmtmd's, and a second static copy in csrc/cpu/turing_llama.hpp, which decodes
+  images itself) and miniaudio (public domain or MIT-0) in libmtmd. On ARM, the build fetches ARM's
   KleidiAI v1.32.0 (https://github.com/ARM-software/kleidiai, Apache License 2.0) and links it in.

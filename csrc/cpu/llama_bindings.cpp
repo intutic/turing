@@ -106,21 +106,30 @@ PYBIND11_MODULE(turing_llama, m) {
         .def_property_readonly("has_vision", &TuringLlama::has_vision)
         .def_property_readonly_static("media_marker", [](py::object) { return TuringLlama::media_marker(); })
         .def(
+            "media_positions",
+            [](TuringLlama& self, const std::string& text, const std::vector<py::bytes>& images, uint64_t max_pixels) {
+                std::vector<std::string> raw(images.begin(), images.end());
+                py::gil_scoped_release release;
+                return self.media_positions(text, raw, max_pixels);
+            },
+            py::arg("text"), py::arg("images"), py::arg("max_pixels") = uint64_t(1) << 24,
+            "Positions a prompt with one media_marker per image takes, without evaluating it.")
+        .def(
             "prefill_media",
-            [](TuringLlama& self, const std::string& text, const std::vector<py::bytes>& images) {
+            [](TuringLlama& self, const std::string& text, const std::vector<py::bytes>& images, uint64_t max_pixels) {
                 std::vector<std::string> raw(images.begin(), images.end());
                 std::vector<float> v;
                 {
                     py::gil_scoped_release release;
-                    v = self.prefill_media(text, raw);
+                    v = self.prefill_media(text, raw, max_pixels);
                 }
                 py::array_t<float> out(static_cast<py::ssize_t>(v.size()));
                 std::memcpy(out.mutable_data(), v.data(), v.size() * sizeof(float));
                 return out;
             },
-            py::arg("text"), py::arg("images"),
+            py::arg("text"), py::arg("images"), py::arg("max_pixels") = uint64_t(1) << 24,
             "Evaluate a prompt with one media_marker per image (encoded bytes, in order) from an empty cache; the last "
-            "token's logits [n_vocab].")
+            "token's logits [n_vocab]. An image is refused before decoding if its header declares more than max_pixels.")
         .def_property_readonly("n_past", &TuringLlama::n_past)
         .def_property_readonly("bos", &TuringLlama::bos)
         .def_property_readonly("eos", &TuringLlama::eos)

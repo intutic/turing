@@ -50,8 +50,24 @@ All notable changes to this project are documented here. The format follows
   stopped the session on the old message.
 - `turing serve` checks that its port is free before it loads the model. A second server on a port in use loaded all
   the weights (17 GB for Gemma 4) beside the first, then failed.
+- A forced tool call (`tool_choice` required or named) of Qwen3.5 / 3.6 or Gemma 4 streamed its JSON as text before
+  returning it as `tool_calls`; it is held back as for the other formats.
+
+### Security
+- Images on the libllama backend: PNG, JPEG or GIF only, at most 4096 x 4096 pixels (read from the header before
+  decoding) and 8 a request. A small file declaring a 40,000 x 40,000 image would have made the server allocate
+  gigabytes, and bytes libmtmd's image decoder could not read went to its video decoder, which runs `ffprobe` where it
+  is installed. Images are now decoded with stb_image directly. An image prompt is checked against the context,
+  image positions included, before the response starts.
+- `scripts/model_quality` runs model-written code inside an OS sandbox (macOS `sandbox-exec`, Linux bubblewrap): no
+  network, no writes outside its directory, no reads of the home directory. Without a sandbox it does not run the code
+  (`TURING_EVAL_UNSANDBOXED=1` runs it anyway).
+- The expert read-ahead allocated its residency vector a byte short when an expert tensor ended a file whose size is
+  not a multiple of the page size, and did not read that last partial page.
 
 ### Changed
+- `transformers>=4.52.0` (was 4.38.0): the libllama backend renders chat templates with its `render_jinja_template`,
+  which 4.52.0 added. Qwen3 checkpoints already needed 4.51.
 - CI also runs on `feat/**` branches, and a job builds and tests the libllama backend on Linux x86_64 and arm64 and
   on macOS.
 - The Colab notebook, run on Colab itself on 2026-11-26 (Python 3.13.16, PyTorch 2.14.1, a T4) with 2.1.1 from PyPI:

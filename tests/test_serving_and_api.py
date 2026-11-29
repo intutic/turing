@@ -235,17 +235,22 @@ def test_image_parts_become_media_markers():
     def img(data: bytes, mime="image/png"):
         return {"type": "image_url", "image_url": {"url": f"data:{mime};base64," + base64.b64encode(data).decode()}}
 
+    png, jpeg = b"\x89PNG\r\n\x1a\nfirst", b"\xff\xd8\xffsecond"
     msgs, images = openai_media_messages(
         [{"role": "system", "content": "Be brief."},
-         {"role": "user", "content": [img(b"first"), {"type": "text", "text": "Compare"},
+         {"role": "user", "content": [img(png), {"type": "text", "text": "Compare"},
                                       {"type": "input_image", "image_url": "data:image/jpeg;base64," +
-                                       base64.b64encode(b"second").decode()}]}], "<M>")
-    assert images == [b"first", b"second"]
+                                       base64.b64encode(jpeg).decode()}]}], "<M>")
+    assert images == [png, jpeg]
     assert msgs[1] == {"role": "user", "content": "<M>\nCompare\n<M>"} and msgs[0]["content"] == "Be brief."
     for bad in [{"type": "image_url", "image_url": {"url": "https://example.com/cat.png"}},
                 {"type": "image_url", "image_url": {"url": "data:image/png,notbase64"}},
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64,***"}},
-                {"type": "image_url", "image_url": {"url": "data:image/png;base64,"}}]:
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,"}},
+                img(b"RIFF\x00\x00\x00\x00WEBPVP8 ", "image/webp"),  # the backend decodes PNG, JPEG and GIF only
+                img(b"\x00\x00\x00\x18ftypmp42", "image/png")]:  # a video named an image
         with pytest.raises(RequestRejected) as e:
             openai_media_messages([{"role": "user", "content": [bad]}], "<M>")
         assert e.value.status_code == 400
+    with pytest.raises(RequestRejected, match="at most 8 images"):  # a request's images are decoded together
+        openai_media_messages([{"role": "user", "content": [img(png)] * 9}], "<M>")

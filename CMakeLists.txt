@@ -46,10 +46,10 @@ if (TURING_LLAMA)
     execute_process(COMMAND "${Python_EXECUTABLE}" -m pybind11 --cmakedir OUTPUT_VARIABLE pybind11_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
     find_package(pybind11 CONFIG REQUIRED)
     pybind11_add_module(turing_llama csrc/cpu/llama_bindings.cpp)
-    target_include_directories(turing_llama PRIVATE csrc)
+    target_include_directories(turing_llama PRIVATE csrc third_party/llama.cpp/vendor)  # vendor: stb_image
     target_link_libraries(turing_llama PRIVATE llama mtmd)
     add_executable(turing-cpu csrc/cpu/turing_cpu_main.cpp)
-    target_include_directories(turing-cpu PRIVATE csrc)
+    target_include_directories(turing-cpu PRIVATE csrc third_party/llama.cpp/vendor)
     target_link_libraries(turing-cpu PRIVATE llama mtmd)
     set_target_properties(turing-cpu PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_executable(turing-teal-bench csrc/cpu/teal_bench.cpp)  # Wave 5 go / no-go microbenchmark

@@ -36,7 +36,7 @@ turing serve --backend libllama --model ~/models/google_gemma-4-26B-A4B-it-Q4_K_
 | `--ctx` | `8192` | Tokens of context, prompt plus output. A longer request fails with OpenAI's "maximum context length" message, which agents read as a cue to compact |
 | `--threads` | all | CPU threads |
 | `--gpu-layers` | `0` | Metal build: layers on the GPU, `-1` for all. On a build without a GPU it has no effect and the server says so |
-| `--mmproj` | none | The model's vision projector (`mmproj-*.gguf`): chat requests may then carry images as base64 `data:` URLs, one request at a time |
+| `--mmproj` | none | The model's vision projector (`mmproj-*.gguf`): chat requests may then carry images as base64 `data:` URLs, one request at a time. PNG, JPEG or GIF, at most 4096 x 4096 pixels and 8 a request; image positions count against `--ctx` |
 | `--no-repack` | off | Compute from the mapped file instead of ggml's repacked copy of the weights, which needs memory for a second copy. Inkling 2 Mini needs it (llama.cpp aborts with repacking at the pinned commit) |
 | `--expert-readahead` | off | MoE models larger than RAM: read the experts each layer's router chose, in parallel, before their products (§4) |
 | `--max-batch-size` | `1` | Sequences decoded together |

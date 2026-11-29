@@ -2,12 +2,14 @@
 """run_eval.py selfcheck | run | run-hard OUT.jsonl MODEL.gguf [MODEL.gguf ...]: the task set (tasks.py) against models served by
 turing serve --backend libllama on the Mac's GPU, one model at a time; or the scorers against the reference answers.
 Every request: greedy, reasoning_effort none and the task's max_tokens, or EFFORT=medium MAX_TOKENS=6144 for
-reasoning on. Generated code runs in a separate Python process
-(-I, 10 s timeout, a temporary directory) after a check for process, network and file-deleting calls."""
+reasoning on. Generated code runs in a separate Python process (-I, 10 s timeout, a temporary directory) inside an OS
+sandbox (macOS sandbox-exec, Linux bubblewrap): no network, no writes outside its directory, no reads of the home
+directory but the Python install. Without one it is not run (TURING_EVAL_UNSANDBOXED=1 runs it anyway)."""
 import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,15 +30,37 @@ def code_of(text):
     return blocks[-1] if blocks else (text or "")
 
 
+def sandboxed(cmd, d):
+    """cmd confined by the OS to no network, writes only in d, and no reads of the home directory but the Python
+    install and d; None where no sandbox is installed. A regex over the code (DENY) is not a boundary."""
+    home, d = os.path.realpath(os.path.expanduser("~")), os.path.realpath(d)
+    keep = sorted({os.path.realpath(p) for p in (sys.prefix, sys.base_prefix)})
+    if sys.platform == "darwin" and shutil.which("sandbox-exec"):
+        allow = " ".join(f'(subpath "{p}")' for p in keep + [d])
+        profile = (f'(version 1)(allow default)(deny network*)(deny file-write*)'
+                   f'(allow file-write* (subpath "{d}") (literal "/dev/null"))'
+                   f'(deny file-read* (subpath "{home}"))(allow file-read* {allow})')
+        return ["sandbox-exec", "-p", profile, *cmd]
+    if shutil.which("bwrap"):
+        binds = [a for p in keep for a in ("--ro-bind", p, p)]
+        return ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", home, *binds,
+                "--bind", d, d, "--unshare-all", "--die-with-parent", "--chdir", d, *cmd]
+    return None
+
+
 def run_tests(code, tests):
     if DENY.search(code):
         return False, "refused: code calls processes, the network or file operations"
     with tempfile.TemporaryDirectory() as d:
         f = os.path.join(d, "t.py")
         open(f, "w").write(code + "\n\n" + "\n".join(f"assert {t}, {t!r}" for t in tests) + "\n")
+        cmd = sandboxed([sys.executable, "-I", f], d)
+        if cmd is None:
+            if os.environ.get("TURING_EVAL_UNSANDBOXED") != "1":
+                return False, "not run: no sandbox (sandbox-exec or bwrap); TURING_EVAL_UNSANDBOXED=1 runs it anyway"
+            cmd = [sys.executable, "-I", f]
         try:
-            r = subprocess.run([sys.executable, "-I", f], cwd=d, capture_output=True, text=True, timeout=10,
-                               env={"PATH": "/usr/bin:/bin"})
+            r = subprocess.run(cmd, cwd=d, capture_output=True, text=True, timeout=10, env={"PATH": "/usr/bin:/bin"})
         except subprocess.TimeoutExpired:
             return False, "timeout"
         return r.returncode == 0, (r.stderr.strip().splitlines() or [""])[-1][:200]

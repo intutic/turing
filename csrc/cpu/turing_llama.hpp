@@ -19,6 +19,17 @@
 #include "llama.h"
 #include "mtmd-helper.h"
 #include "mtmd.h"
+
+// Images are decoded here, not by mtmd_helper_bitmap_init_from_buf: that hands bytes stb_image cannot read (WebP, a
+// malformed or oversized PNG) to a video decoder, which runs ffprobe when it is installed. Our own static copy of
+// llama.cpp's stb_image, PNG / JPEG / GIF only.
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_GIF
+#define STBI_NO_STDIO
+#include "stb/stb_image.h"
 #if !defined(_WIN32)
 #include "cpu/turing_expert_readahead.hpp"
 #endif
@@ -345,48 +356,83 @@ public:
     bool has_vision() const { return mtmd_ != nullptr; }
     static std::string media_marker() { return mtmd_default_marker(); }
 
+    // Positions a prompt holding one media_marker() per image takes, without evaluating it (the images are decoded and
+    // preprocessed, not encoded): what a server checks against the context before it answers.
+    int32_t media_positions(const std::string& text, const std::vector<std::string>& images, uint64_t max_pixels) {
+        MediaPrompt p(*this, text, images, max_pixels);
+        return static_cast<int32_t>(mtmd_helper_get_n_pos(p.chunks));
+    }
+
     // Evaluate a prompt holding one media_marker() per image (encoded PNG / JPEG / ... bytes, in order) from an empty
     // cache: images have no token ids, so no cached prefix can be matched against them, and later prompts never match
     // into their positions. The last token's logits [n_vocab]; n_past() is the positions the prompt took.
-    std::vector<float> prefill_media(const std::string& text, const std::vector<std::string>& images) {
-        if (!mtmd_) throw std::invalid_argument("no vision projector loaded (load_mmproj)");
-        std::vector<mtmd_bitmap*> bitmaps;
-        mtmd_input_chunks* chunks = mtmd_input_chunks_init();
-        const auto release = [&] {
-            for (mtmd_bitmap* b : bitmaps) mtmd_bitmap_free(b);
-            mtmd_input_chunks_free(chunks);
-        };
-        try {
-            for (size_t i = 0; i < images.size(); ++i) {
-                const auto w = mtmd_helper_bitmap_init_from_buf(
-                    mtmd_, reinterpret_cast<const unsigned char*>(images[i].data()), images[i].size(), false,
-                    mtmd_helper_init_opt_default());
-                if (!w.bitmap) throw std::invalid_argument("image " + std::to_string(i) + " could not be decoded");
-                bitmaps.push_back(w.bitmap);
-            }
-            const mtmd_input_text in{text.c_str(), text.size(), /*add_special=*/false, /*parse_special=*/true};
-            const int32_t rc = mtmd_tokenize(mtmd_, chunks, &in, bitmaps.data(), bitmaps.size());
-            if (rc == 1) throw std::invalid_argument("the prompt's media markers and the images differ in number");
-            if (rc != 0) throw std::invalid_argument("libmtmd could not preprocess the images (" + std::to_string(rc) + ")");
-            if (mtmd_helper_get_n_pos(chunks) >= n_ctx()) throw std::length_error("context is full");
-            truncate(0);
-            llama_pos n_past = 0;
-            if (mtmd_helper_eval_chunks(mtmd_, ctx_, chunks, 0, 0, static_cast<int32_t>(llama_n_batch(ctx_)), true, &n_past) != 0)
-                throw std::runtime_error("libmtmd could not evaluate the prompt");
-            cached_.assign(static_cast<size_t>(n_past), -1);  // no token id ever equals -1: nothing matches these
-            reused_ = 0;
-            const float* row = llama_get_logits_ith(ctx_, -1);
-            if (!row) throw std::runtime_error("no logits after the prompt");
-            std::vector<float> out(row, row + n_vocab());
-            release();
-            return out;
-        } catch (...) {
-            release();
-            throw;
-        }
+    std::vector<float> prefill_media(const std::string& text, const std::vector<std::string>& images,
+                                     uint64_t max_pixels) {
+        MediaPrompt p(*this, text, images, max_pixels);
+        if (mtmd_helper_get_n_pos(p.chunks) >= n_ctx()) throw std::length_error("context is full");
+        truncate(0);
+        llama_pos n_past = 0;
+        if (mtmd_helper_eval_chunks(mtmd_, ctx_, p.chunks, 0, 0, static_cast<int32_t>(llama_n_batch(ctx_)), true, &n_past) != 0)
+            throw std::runtime_error("libmtmd could not evaluate the prompt");
+        cached_.assign(static_cast<size_t>(n_past), -1);  // no token id ever equals -1: nothing matches these
+        reused_ = 0;
+        const float* row = llama_get_logits_ith(ctx_, -1);
+        if (!row) throw std::runtime_error("no logits after the prompt");
+        return std::vector<float>(row, row + n_vocab());
     }
 
 private:
+    // A media prompt's images decoded and its text tokenized around them, freed with it. Each image's header is read
+    // first: anything but an image of at most max_pixels is refused before it is decoded (a small file can declare a
+    // huge image, and the decoder would allocate all of it).
+    struct MediaPrompt {
+        std::vector<mtmd_bitmap*> bitmaps;
+        mtmd_input_chunks* chunks = mtmd_input_chunks_init();
+
+        MediaPrompt(TuringLlama& llm, const std::string& text, const std::vector<std::string>& images,
+                    uint64_t max_pixels) {
+            try {
+                if (!llm.mtmd_) throw std::invalid_argument("no vision projector loaded (load_mmproj)");
+                for (size_t i = 0; i < images.size(); ++i) {
+                    const std::string which = "image " + std::to_string(i);
+                    const auto* buf = reinterpret_cast<const stbi_uc*>(images[i].data());
+                    if (images[i].size() > INT32_MAX) throw std::invalid_argument(which + " is too large");
+                    const int len = static_cast<int>(images[i].size());
+                    int w = 0, h = 0, c = 0;
+                    if (!stbi_info_from_memory(buf, len, &w, &h, &c))
+                        throw std::invalid_argument(which + " is not a PNG, JPEG or GIF this server reads");
+                    if (uint64_t(w) * uint64_t(h) > max_pixels)
+                        throw std::invalid_argument(which + " is " + std::to_string(w) + "x" + std::to_string(h) +
+                                                    " pixels; at most " + std::to_string(max_pixels));
+                    stbi_uc* rgb = stbi_load_from_memory(buf, len, &w, &h, &c, 3);
+                    if (!rgb) throw std::invalid_argument(which + " could not be decoded");
+                    mtmd_bitmap* b = mtmd_bitmap_init(uint32_t(w), uint32_t(h), rgb);  // copies the pixels
+                    stbi_image_free(rgb);
+                    if (!b) throw std::runtime_error(which + ": libmtmd could not take the pixels");
+                    bitmaps.push_back(b);
+                }
+                const mtmd_input_text in{text.c_str(), text.size(), /*add_special=*/false, /*parse_special=*/true};
+                const int32_t rc = mtmd_tokenize(llm.mtmd_, chunks, &in, bitmaps.data(), bitmaps.size());
+                if (rc == 1) throw std::invalid_argument("the prompt's media markers and the images differ in number");
+                if (rc != 0)
+                    throw std::invalid_argument("libmtmd could not preprocess the images (" + std::to_string(rc) + ")");
+            } catch (...) {
+                free_all();
+                throw;
+            }
+        }
+        ~MediaPrompt() { free_all(); }
+        MediaPrompt(const MediaPrompt&) = delete;
+        MediaPrompt& operator=(const MediaPrompt&) = delete;
+
+        void free_all() {
+            for (mtmd_bitmap* b : bitmaps) mtmd_bitmap_free(b);
+            bitmaps.clear();
+            if (chunks) mtmd_input_chunks_free(chunks);
+            chunks = nullptr;
+        }
+    };
+
     static constexpr int kMaxDraft = 16;
     // Drafts worth verifying out of `available`: the k maximizing (1 + p + ... + p^k) / cost(k), where p is the measured
     // per-draft acceptance and cost(k) the measured time of a k-draft step over a one-token step (prior 1 + 0.35 k until

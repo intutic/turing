@@ -94,7 +94,7 @@ class LlamaTokenizer:
 
     def apply_chat_template(self, conversation, tools=None, add_generation_prompt: bool = False, tokenize: bool = False,
                             **kwargs):
-        from transformers.utils.chat_template_utils import render_jinja_template  # transformers >= 4.51
+        from transformers.utils.chat_template_utils import render_jinja_template  # transformers >= 4.52
         if not self.chat_template:
             raise ValueError("the GGUF has no chat template")
         rendered, _ = render_jinja_template([conversation], tools=tools, chat_template=self.chat_template,
@@ -199,15 +199,21 @@ class LlamaCppEngine:
     async def add_request(self, prompt_tokens: List[int], max_new_tokens: int, temperature: float = 0.0, top_k: int = 0,
                           top_p: float = 1.0, draft_tokens: Optional[int] = None, lane=None, prefix_kv=None,
                           logits_processor=None, adapter=None, media=None, **_) -> _Request:
-        from turing.serving.generation import bad_request, context_exceeded
+        from turing.serving.generation import MAX_IMAGE_PIXELS, bad_request, context_exceeded
         if prefix_kv is not None or adapter:
             raise bad_request("the libllama backend serves neither a caller's KV cache nor LoRA adapters")
         if media is not None and self.media_marker is None:
             raise bad_request("this model takes no images: start turing serve with --mmproj")
         if media is not None and self.max_batch_size > 1:  # shortcut: batched decode has no image prefill, add it when asked
             raise bad_request("image input runs one request at a time: start turing serve without --max-batch-size")
-        if len(prompt_tokens) + max_new_tokens > self.llm.n_ctx:
-            raise bad_request(context_exceeded(self.llm.n_ctx, len(prompt_tokens), max_new_tokens)
+        positions = len(prompt_tokens)
+        if media is not None:  # images take positions of their own: count them before the response starts
+            try:
+                positions = await self._call(self.llm.media_positions, *media, MAX_IMAGE_PIXELS)
+            except ValueError as e:  # not an image, too many pixels, markers and images differ in number
+                raise bad_request(str(e)) from e
+        if positions + max_new_tokens > self.llm.n_ctx:
+            raise bad_request(context_exceeded(self.llm.n_ctx, positions, max_new_tokens)
                               + " (turing serve --ctx sets the context)")
         req = _Request(prompt_tokens, max_new_tokens, temperature, top_k, top_p, logits_processor)
         req.media = media
@@ -362,7 +368,8 @@ class LlamaCppEngine:
             req.cached_prompt_tokens = self.llm.cached_prompt_tokens
         else:
             if req.media is not None:
-                logits = torch.from_numpy(self.llm.prefill_media(*req.media))
+                from turing.serving.generation import MAX_IMAGE_PIXELS
+                logits = torch.from_numpy(self.llm.prefill_media(*req.media, MAX_IMAGE_PIXELS))
                 req.prompt_positions = self.llm.n_past
             else:
                 logits = torch.from_numpy(self.llm.prefill(req.prompt_tokens))

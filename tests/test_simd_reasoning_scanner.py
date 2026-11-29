@@ -143,3 +143,45 @@ def test_thinking_budget_covers_gemma4_and_inkling2():
         logits = torch.zeros(200100)
         budget(gen, logits)
         assert int(logits.argmax()) == close_ids[0] and torch.isinf(logits).sum() == logits.numel() - 1
+
+
+@pytest.mark.parametrize("name,kind", [("google_gemma-4-26B-A4B-it-Q4_K_M.gguf", "gemma4"),
+                                       ("Inkling-2-Mini-Q4_K_M.gguf", "inkling2")])
+def test_reasoning_channels_on_the_real_model(name, kind):
+    """The channel tests above on the real GGUF, through the libllama backend: the markers its tokenizer holds, that
+    decoding drops Inkling's (what ChannelSplit relies on), and a real generation whose thinking is split from the
+    answer and cut at its budget. Opt-in (a model of 17-22 GB): TURING_TEST_GGUF_DIR names a folder holding the file."""
+    import os
+    folder = os.environ.get("TURING_TEST_GGUF_DIR")
+    path = os.path.join(folder or "", name)
+    if not folder or not os.path.isfile(path):
+        pytest.skip(f"set TURING_TEST_GGUF_DIR to a folder holding {name}")
+    pytest.importorskip("turing.turing_llama")
+    from fastapi.testclient import TestClient
+    from turing.models.gguf_loader import GGUFReader
+    from turing.serving.llama_engine import LlamaCppEngine
+    from turing.serving.reasoning import channel_token_ids, think_text_tags, thinking_block_ids
+    from turing.serving.server import create_app
+    engine = LlamaCppEngine(path, None, kind, metadata=GGUFReader(path, willneed=False).metadata, n_ctx=2048,
+                            repack=False)
+    tok = engine.tokenizer
+    opening, closing = thinking_block_ids(tok)
+    if kind == "gemma4":
+        assert think_text_tags(tok) == ("<|channel>thought", "<channel|>") and channel_token_ids(tok) is None
+        assert tok.decode(opening + closing, skip_special_tokens=False) == "<|channel><channel|>"
+    else:
+        thinking, answer, header, markers = channel_token_ids(tok)
+        assert opening == [tok.convert_tokens_to_ids("<|message_model|>"), thinking] and think_text_tags(tok) is None
+        assert closing == [tok.convert_tokens_to_ids("<|end_message|>")] and answer <= markers
+        assert tok.decode(sorted(markers), skip_special_tokens=True) == ""  # decoding drops every marker
+    with TestClient(create_app(engine, admission=False, lanes=False)) as client:
+        r = client.post("/v1/messages", json={
+            "model": kind, "max_tokens": 160, "temperature": 0, "thinking": {"type": "enabled", "budget_tokens": 48},
+            "messages": [{"role": "user", "content": "What is 17*23? Reply with the number."}]})
+    assert r.status_code == 200, r.text
+    blocks = r.json()["content"]
+    thought = "".join(b.get("thinking", "") for b in blocks if b["type"] == "thinking")
+    text = "".join(b.get("text", "") for b in blocks if b["type"] == "text")
+    assert thought.strip() and "391" in text, blocks
+    for marker in ("<|channel>", "<channel|>", "<|message_model|>", "<|content_", "<|end_message|>"):
+        assert marker not in thought + text

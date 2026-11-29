@@ -3,7 +3,7 @@
 // quality with (25-50%)? Decode is bandwidth bound, so it pays only if skipped columns are skipped bytes: the sparse
 // layout stores each input column's weights contiguously (ggml Q4_0 blocks along the output dimension, 4.5 bits per
 // weight like Q4_K) and reads only the active ones. Weights are --layers copies so they come from DRAM, not the caches.
-//   turing-teal-bench [--threads 16] [--layers 16] [--K 4096] [--N 14336] [--reps 20]
+//   turing-teal-bench [--threads 16] [--layers 16] [--K 4096] [--N 14336] [--reps 20]   |   turing-teal-bench --check
 // One JSON line per row: ms per layer and GB/s of weights read; the sparse rows also their speedup over dense Q4_K.
 #include <algorithm>
 #include <atomic>
@@ -61,7 +61,38 @@ static inline void axpy_blocks(float* y, const BlockQ4* blk, int b0, int b1, flo
     }
 }
 
+// --check: one small column-sparse product as JSON (x, the active columns, their Q4_0 bytes in hex, y) for the PyTorch
+// parity test (tests/test_teal_bench_parity.py), which dequantizes the bytes itself and compares y.
+static int check() {
+    ggml_free(ggml_init({1024, nullptr, true}));  // ggml's fp16 conversion tables
+    const int K = 256, N = 96;
+    std::mt19937 rng(1);
+    std::normal_distribution<float> g(0.0f, 1.0f);
+    std::vector<float> Wt(static_cast<size_t>(K) * N), x(K);
+    for (auto& v : Wt) v = g(rng);
+    for (auto& v : x) v = g(rng);
+    const size_t col_bytes = ggml_row_size(GGML_TYPE_Q4_0, N);
+    std::vector<uint8_t> q(col_bytes * K);
+    ggml_quantize_chunk(GGML_TYPE_Q4_0, Wt.data(), q.data(), 0, K, N, nullptr);
+    std::vector<int> active;
+    for (int k = 0; k < K; ++k)
+        if (k % 3) active.push_back(k);  // a third of the columns skipped, as TEAL would
+    std::vector<float> y(N, 0.0f);
+    for (int k : active) axpy_blocks(y.data(), reinterpret_cast<const BlockQ4*>(q.data() + col_bytes * k), 0, N / 32, x[k]);
+    std::printf("{\"K\": %d, \"N\": %d, \"x\": [", K, N);
+    for (int k = 0; k < K; ++k) std::printf("%s%.9g", k ? ", " : "", x[k]);
+    std::printf("], \"active\": [");
+    for (size_t i = 0; i < active.size(); ++i) std::printf("%s%d", i ? ", " : "", active[i]);
+    std::printf("], \"q\": \"");
+    for (uint8_t b : q) std::printf("%02x", b);
+    std::printf("\", \"y\": [");
+    for (int n = 0; n < N; ++n) std::printf("%s%.9g", n ? ", " : "", y[n]);
+    std::printf("]}\n");
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--check") return check();
     int threads = 16, layers = 16, K = 4096, N = 14336, reps = 20;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i];
@@ -146,6 +177,10 @@ int main(int argc, char** argv) {
                 ref += x[k] * ggml_fp16_to_fp32(blk.d) * (q - 8);
             }
             err = std::max(err, std::fabs(ref - y[n]) / (1e-3 + std::fabs(ref)));
+        }
+        if (err > 1e-3) {  // a wrong kernel gives no timings
+            std::fprintf(stderr, "column-sparse product differs from the scalar reference: max_rel_err %.2e\n", err);
+            return 1;
         }
         std::barrier sync(threads);
         auto worker = [&](int t) {

@@ -270,12 +270,12 @@ def _gguf_tensors(hf, arch: str, fuse: bool = False) -> dict:
 
 
 def _write_gguf(path: str, hf, quant: str = "F32", drop: str = None, arch: str = None, fuse: bool = False,
-                merges: bool = False, tokenizer=None, pre: str = "smollm") -> str:
+                merges: bool = False, tokenizer=None, pre: str = "smollm", last: str = None) -> str:
     """Writes an HF model as llama.cpp's convert_hf_to_gguf.py does: tensors (see _gguf_tensors), the metadata keys its
     model class writes, tokenizer metadata, norms / 1-D / router tensors in F32 and the other weights in `quant`.
     merges: also a (dummy) BPE merge list, which libllama requires of a "gpt2" tokenizer to load at all.
     tokenizer: a Hugging Face byte-level BPE tokenizer to write instead of the dummy vocabulary (llama.cpp's
-    pre-tokenizer `pre`)."""
+    pre-tokenizer `pre`). last: the tensor written last, ending the file."""
     cfg = hf.config
     mt = cfg.model_type
     arch = arch or GGUF_ARCH[mt]
@@ -366,6 +366,8 @@ def _write_gguf(path: str, hf, quant: str = "F32", drop: str = None, arch: str =
             w.add_token_merges(["<tok_3> <tok_4>"])
         w.add_bos_token_id(1)
         w.add_eos_token_id(2)
+    if last is not None:
+        tensors[last] = tensors.pop(last)
     for gname, t in tensors.items():
         if gname == drop:
             continue

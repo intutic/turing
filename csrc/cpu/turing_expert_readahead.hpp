@@ -169,7 +169,7 @@ private:
     void add_missing(uint64_t off, uint64_t len, std::vector<Job>& jobs) const {
         const uint64_t a = off / page_ * page_, b = std::min(file_size_, (off + len + page_ - 1) / page_ * page_);
         if (b <= a) return;
-        const size_t pages = static_cast<size_t>((b - a) / page_);
+        const size_t pages = static_cast<size_t>((b - a + page_ - 1) / page_);  // mincore covers a partial last page
         std::vector<
 #ifdef __APPLE__
             char
@@ -187,7 +187,7 @@ private:
             }
             size_t q = p + 1;  // at least one page per job, whatever chunk_ is
             while (q < pages && !(known && (vec[q] & 1)) && (q - p + 1) * page_ <= chunk_) ++q;
-            jobs.push_back({a + p * page_, (q - p) * page_});
+            jobs.push_back({a + p * page_, std::min<uint64_t>(b, a + q * page_) - (a + p * page_)});
             p = q;
         }
     }
