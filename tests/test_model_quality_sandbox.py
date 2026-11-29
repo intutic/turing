@@ -1,6 +1,7 @@
 """scripts/model_quality runs model-written code: inside an OS sandbox, never with the user's full permissions."""
 import importlib.util
 import os
+import sys
 
 import pytest
 
@@ -26,6 +27,15 @@ def test_generated_code_is_sandboxed(tmp_path, monkeypatch):
     # pathlib passes the DENY regex: only the sandbox stops the write
     ok, note = ev.run_tests(f"from pathlib import Path\nPath({str(target)!r}).write_text('x')", ["True"])
     assert not ok and not target.exists(), note
-    net = "import importlib\nimportlib.import_module('soc' + 'ket').create_connection(('1.1.1.1', 53), 2)"
+    # TEST-NET-3 (RFC 5737): no route either way; the sandbox refuses the socket before any packet
+    net = "import importlib\nimportlib.import_module('soc' + 'ket').create_connection(('203.0.113.1', 53), 2)"
     assert not ev.run_tests(net, ["True"])[0]
-    assert not ev.run_tests("import os\nos.listdir(os.path.expanduser('~'))", ["True"])[0]  # home is not readable
+    home = os.path.realpath(os.path.expanduser("~"))
+    py = os.path.realpath(sys.prefix) + os.sep
+    # an entry of the home directory that the Python install (allowed in) is not under
+    other = [e for e in (os.listdir(home) if os.path.isdir(home) else [])
+             if not py.startswith(os.path.join(home, e) + os.sep)]
+    if other:  # macOS refuses the read; bubblewrap mounts an empty directory over home (Python's path bound back)
+        hidden = ("import os\ntry:\n    seen = os.listdir(os.path.expanduser('~'))\n"
+                  "except PermissionError:\n    seen = []\n")
+        assert ev.run_tests(hidden, [f"{other[0]!r} not in seen"]) == (True, "")
