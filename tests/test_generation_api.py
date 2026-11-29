@@ -192,6 +192,13 @@ def test_tags_and_stop_strings_split_across_chunks():
     assert [s.push(x) for x in ["abcE", "N", "D more"]] == [("abc", None), ("", None), ("", "END")]
     g = generation.ToolGate("hermes")
     assert [g.push(x) for x in ["hi <to", "ol_call>{x}"]] == ["hi ", ""] and g.buf == "<tool_call>{x}"
+    # a forced call (tool_choice required or named) in the qwen_xml / gemma formats is a bare JSON call by grammar:
+    # held back, not streamed as text before it comes back as tool_calls
+    for fmt in ("qwen_xml", "gemma"):
+        g = generation.ToolGate(fmt, forced=True)
+        assert [g.push(x) for x in [' {"name"', ': "f", "arguments": {}}']] == ["", ""]
+        assert g.buf == ' {"name": "f", "arguments": {}}'
+        assert generation.ToolGate(fmt).push('{"a": 1}') == '{"a": 1}'  # not forced: a JSON answer streams
 
 
 def test_stop_strings_finish_reasons_and_cached_usage(qwen):
