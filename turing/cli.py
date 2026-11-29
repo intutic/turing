@@ -124,12 +124,12 @@ def main():
     serve_parser.add_argument("--host", type=str, default="0.0.0.0", help="Host address")
     serve_parser.add_argument("--port", type=int, default=8000, help="Port number")
     serve_parser.add_argument("--device", type=str, default="auto", help="Hardware device (auto, cuda, rocm, cpu, mps)")
-    serve_parser.add_argument("--backend", type=str, default="turing", choices=["turing", "libllama"], help="turing: Turing's engine (default); libllama: the CPU backend on llama.cpp for a .gguf file, one request at a time (built with TURING_BUILD_LLAMA=1)")
+    serve_parser.add_argument("--backend", type=str, default="turing", choices=["turing", "libllama"], help="turing: Turing's engine (default); libllama: the CPU backend on llama.cpp for a .gguf file, one request at a time (in the PyPI wheels; from source with TURING_BUILD_LLAMA=1)")
     serve_parser.add_argument("--ctx", type=int, default=8192, help="--backend libllama: tokens of context, prompt plus output (default: 8192)")
     serve_parser.add_argument("--threads", type=int, default=0, help="--backend libllama: CPU threads (default 0: all)")
     serve_parser.add_argument("--expert-readahead", action="store_true", help="--backend libllama, MoE models larger than RAM: read the experts each layer chose from the file before their products (gpt-oss-120b, real text, a 40 GB cap on Linux: 10.6 against 3.4 tok/s decode); turns weight repacking off")
     serve_parser.add_argument("--mmproj", type=str, default=None, help="--backend libllama: the model's vision projector GGUF (mmproj-*.gguf): chat requests may then carry images as base64 data: URLs (one request at a time)")
-    serve_parser.add_argument("--gpu-layers", type=int, default=0, help="--backend libllama built with TURING_BUILD_LLAMA_METAL=1 (Apple silicon): layers on the GPU, -1 for all (default 0: everything on the CPU)")
+    serve_parser.add_argument("--gpu-layers", type=int, default=0, help="--backend libllama with Metal (the macOS wheels, or TURING_BUILD_LLAMA_METAL=1): layers on the GPU, -1 for all (default 0: everything on the CPU)")
     serve_parser.add_argument("--no-repack", action="store_true", help="--backend libllama: compute from the mapped GGUF instead of ggml's repacked copy of the weights, which needs memory for a second copy (Qwen3-30B-A3B on a 48 GB M4 Pro: 71 tok/s decode without it, 45 with it while swapping) and aborts in llama.cpp for Inkling 2 Mini")
     serve_parser.add_argument("--served-model-name", type=str, default=None, help="The model id /v1/models, /health and /api/tags report (default: HF-<--model>; a request may name any model)")
     serve_parser.add_argument("--activation-sparsity", type=float, default=0.0, help="TEAL-style: zero this fraction of every projection's inputs by magnitude (0 = off; costs quality, speeds batch-1 decode on CUDA)")
@@ -363,10 +363,11 @@ def main():
             from turing.turing_llama import gpu_devices
             gpus = gpu_devices() if args.gpu_layers else []
         except ImportError as e:
-            raise SystemExit(f"[!] The libllama backend is not built ({e}): git submodule update --init "
-                             f"third_party/llama.cpp, then TURING_BUILD_LLAMA=1 pip install -e .")
+            raise SystemExit(f"[!] The libllama backend is not built ({e}): the PyPI wheels have it; from source, "
+                             f"git submodule update --init third_party/llama.cpp, then TURING_BUILD_LLAMA=1 pip install -e .")
         if args.gpu_layers and not gpus:
-            print("[!] --gpu-layers has no effect: this build has no GPU backend (build with TURING_BUILD_LLAMA_METAL=1)")
+            print("[!] --gpu-layers has no effect: this build has no GPU backend (the macOS wheels have Metal; from "
+                  "source, build with TURING_BUILD_LLAMA_METAL=1)")
         gpu = f", {'all' if args.gpu_layers < 0 else args.gpu_layers} layers on the GPU" if gpus else ""
         print(f"[+] libllama backend: {engine.llm.desc}, {engine.llm.n_ctx} tokens of context{gpu}")
         app = create_app(engine, embedding_model=args.embedding_model, rerank_model=args.rerank_model,

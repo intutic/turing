@@ -4,10 +4,16 @@
 # The CUDA build differs only in its PyTorch wheels (which bundle the CUDA runtime); the host needs the
 # NVIDIA driver and Container Toolkit. See docs/docker.md.
 
+# The release workflow passes its wheels (--build-context wheels=<dir>): the image installs the PyPI wheel, libllama
+# backend included. Without them the package is built here from source, without that backend.
+FROM scratch AS wheels
+
 FROM python:3.11-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
 COPY . /src
-RUN pip wheel --no-cache-dir --no-deps -w /wheels /src
+COPY --from=wheels / /prebuilt/
+RUN mkdir /wheels && (cp /prebuilt/turing_engine-*-cp311-cp311-manylinux*_$(uname -m).whl /wheels/ 2>/dev/null \
+    || pip wheel --no-cache-dir --no-deps -w /wheels /src)
 
 FROM python:3.11-slim
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu

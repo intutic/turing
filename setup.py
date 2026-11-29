@@ -144,17 +144,25 @@ class StripBuildExt(build_ext):
             print("[!] TURING_BUILD_LLAMA=1 but third_party/llama.cpp is missing: "
                   "git submodule update --init third_party/llama.cpp")
             return
-        bdir = os.path.join(self.build_temp, "llama")
         metal = "ON" if os.environ.get("TURING_BUILD_LLAMA_METAL") == "1" else "OFF"  # Apple GPU, opt-in
+        # wheels and images: ggml's CPU kernels for every instruction set, picked at run time, as shared libraries
+        portable = os.environ.get("TURING_LLAMA_PORTABLE") == "1"
+        bdir = os.path.join(self.build_temp, "llama-portable" if portable else "llama")  # their caches differ
         subprocess.run(["cmake", "-S", ".", "-B", bdir, "-DTURING_LLAMA=ON", "-DCMAKE_BUILD_TYPE=Release",
-                        f"-DTURING_LLAMA_METAL={metal}", f"-DPython_EXECUTABLE={sys.executable}"], check=True)
-        subprocess.run(["cmake", "--build", bdir, "--target", "turing_llama", "turing-cpu", "turing-teal-bench", "-j", str(os.cpu_count() or 4)],
-                       check=True)
-        built = glob.glob(os.path.join(bdir, "turing_llama*" + sysconfig.get_config_var("EXT_SUFFIX")))
+                        f"-DTURING_LLAMA_METAL={metal}", f"-DTURING_LLAMA_PORTABLE={'ON' if portable else 'OFF'}",
+                        f"-DPython_EXECUTABLE={sys.executable}"], check=True)
+        targets = ["turing_llama"] if portable else ["turing_llama", "turing-cpu", "turing-teal-bench"]
+        subprocess.run(["cmake", "--build", bdir, "--target", *targets, "-j", str(os.cpu_count() or 4)], check=True)
+        out = os.path.join(bdir, "bin") if portable else bdir
+        built = glob.glob(os.path.join(out, "turing_llama*" + sysconfig.get_config_var("EXT_SUFFIX")))
+        if portable:
+            built += glob.glob(os.path.join(out, "lib*.so")) + glob.glob(os.path.join(out, "lib*.dylib"))
         dest_dir = "turing" if self.inplace else os.path.join(self.build_lib, "turing")
         import shutil
-        shutil.copy2(built[0], os.path.join(dest_dir, os.path.basename(built[0])))
-        print(f"[+] libllama CPU backend: {os.path.join(dest_dir, os.path.basename(built[0]))}")
+        for f in built:
+            shutil.copy2(f, os.path.join(dest_dir, os.path.basename(f)))
+        print(f"[+] libllama CPU backend: {os.path.join(dest_dir, os.path.basename(built[0]))}"
+              + (f" and {len(built) - 1} libraries" if portable else ""))
 
 ext_modules = [
     Extension(

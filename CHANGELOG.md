@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/). Releases before 1.6.0 are listed only as git tags (v0.1.0 to v1.5.0).
 
+## Unreleased
+
+### Added
+- The libllama backend is in the PyPI wheels (Linux x86_64 and aarch64, macOS arm64 with Metal) and the Docker images:
+  `pip install turing-engine` then `turing serve --backend libllama --model file.gguf`, no source build. These builds
+  are portable (`TURING_LLAMA_PORTABLE=1`): ggml's CPU kernels in one variant per instruction set, the best for the
+  machine loaded when the backend starts, where a source build compiles them for the build machine's CPU. The release
+  workflow runs the libllama tests against every wheel before publishing it.
+
+### Changed
+- The macOS wheels need macOS 13.3 or later (were 11.0), which ggml's Metal and Accelerate calls need; on older macOS
+  pip builds the extension from the source package.
+- The Docker images install the release's wheels instead of compiling the package in the image build.
+
 ## 2.2.0 - 2026-11-28
 
 ### Added

@@ -38,6 +38,8 @@ jobs:
         os: [ ubuntu-latest, ubuntu-24.04-arm, macos-15 ]
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true  # third_party/llama.cpp: every wheel has the libllama backend
       - uses: pypa/cibuildwheel@v2.23.3
         env:
           CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-*"
@@ -45,7 +47,23 @@ jobs:
           CIBW_ARCHS: native
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
           CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
-          MACOSX_DEPLOYMENT_TARGET: "11.0"
+          MACOSX_DEPLOYMENT_TARGET: "13.3"  # ggml's Metal and Accelerate calls need it (llama.cpp's own builds use it)
+          # the libllama backend built portable: ggml's CPU kernels for every instruction set, the best picked when it
+          # loads; Metal on macOS (off unless --gpu-layers asks for it)
+          CIBW_ENVIRONMENT: TURING_BUILD_LLAMA=1 TURING_LLAMA_PORTABLE=1
+          CIBW_ENVIRONMENT_MACOS: TURING_BUILD_LLAMA=1 TURING_LLAMA_PORTABLE=1 TURING_BUILD_LLAMA_METAL=1
+          # its libraries stay beside turing_llama (rpath $ORIGIN), where ggml loads its CPU variants from: grafted
+          # copies under new names would load a second libggml-base
+          CIBW_REPAIR_WHEEL_COMMAND_LINUX: >-
+            auditwheel repair --exclude 'libllama.so' --exclude 'libmtmd.so' --exclude 'libggml*.so' -w {dest_dir} {wheel}
+          # each wheel, installed, runs the libllama tests (exact against HF); CPU PyTorch, not the CUDA wheels
+          CIBW_BEFORE_TEST: pip install torch --index-url https://download.pytorch.org/whl/cpu
+          CIBW_TEST_REQUIRES: pytest gguf httpx2
+          # (imported before pytest runs: the installed package, not the checkout pytest's pythonpath puts first, and an
+          # error instead of the skip the tests make when turing_llama does not import)
+          CIBW_TEST_COMMAND: >-
+            python -W error -c "import sys, pytest, turing.turing_llama;
+            sys.exit(pytest.main(['{project}/tests/test_llama_backend.py', '-q', '-p', 'no:cacheprovider']))"
         with:
           output-dir: dist
       - uses: actions/upload-artifact@v4
@@ -90,7 +108,7 @@ jobs:
 
   images:
     name: Image (${{ matrix.flavor }})
-    needs: check-version
+    needs: build-wheels  # the images install these wheels: no compile under QEMU for arm64
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -112,6 +130,11 @@ jobs:
       - name: Free disk space for the CUDA PyTorch wheels
         if: matrix.flavor == 'cuda'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 'wheels-ubuntu-*'
+          path: wheels
+          merge-multiple: true
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -125,10 +148,12 @@ jobs:
           context: .
           file: deploy/Dockerfile
           platforms: ${{ matrix.platforms }}
+          build-contexts: wheels=wheels
           build-args: TORCH_INDEX=${{ matrix.torch-index }}
           push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          # a manual run pushes nothing; its tag only has to be valid (a branch name may hold a slash)
           tags: |
-            ghcr.io/intutic/turing:${{ github.ref_name }}${{ matrix.suffix }}
+            ghcr.io/intutic/turing:${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'manual' }}${{ matrix.suffix }}
             ghcr.io/intutic/turing:latest${{ matrix.suffix }}
 
   github-release:

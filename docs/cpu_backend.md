@@ -5,12 +5,18 @@ is for machines without an NVIDIA GPU: x86 and ARM CPUs, Apple silicon's CPU or 
 read from an SSD. The server around it is the same: the OpenAI, Anthropic and Ollama endpoints, chat templates,
 reasoning, tool calls and structured output ([Serving & API](serving.md)).
 
-llama.cpp is a submodule pinned at one commit (`third_party/llama.cpp`, MIT; see `NOTICE`). The backend is built only
-when asked for, so `pip install turing-engine` does not include it.
+llama.cpp is a submodule pinned at one commit (`third_party/llama.cpp`, MIT; see `NOTICE`).
 
 ---
 
-## 1. Build
+## 1. Install
+
+`pip install turing-engine` includes the backend in its wheels for Linux x86_64 and aarch64 and for macOS arm64
+(with Metal, macOS 13.3 or later), and so do the Docker images. These are portable builds: ggml's CPU kernels are
+compiled once per instruction set (x86 from SSE4.2 to AVX-512 and AMX, ARM from armv8.0 to SVE2 and SME, Apple M1 to
+M4), and the best one for the machine is loaded when the backend starts.
+
+A source build compiles the kernels for the build machine's CPU (`-march=native`) instead:
 
 ```bash
 git submodule update --init third_party/llama.cpp
@@ -19,8 +25,10 @@ TURING_BUILD_LLAMA=1 TURING_BUILD_LLAMA_METAL=1 python setup.py build_ext --inpl
 ```
 
 The build needs CMake. It applies `third_party/patches/` to the submodule when CMake configures, and on ARM it
-fetches ARM's KleidiAI kernels. `python -c "from turing import turing_llama; print(turing_llama.gpu_devices())"`
-lists the GPUs a build can use (empty without Metal).
+fetches ARM's KleidiAI kernels. `TURING_LLAMA_PORTABLE=1` makes the wheels' portable build instead (on ARM Linux it
+needs GCC 14 or later, for the SME variants).
+`python -c "from turing import turing_llama; print(turing_llama.gpu_devices())"` lists the GPUs a build can use (empty
+without Metal).
 
 ## 2. Serve
 
@@ -51,7 +59,8 @@ truncating it, and prompt-lookup drafts are off.
 
 ## 3. `turing-cpu`
 
-The build also makes `turing-cpu` (in `build/temp.*/llama/bin/`), which runs the backend without a server:
+A source build also makes `turing-cpu` (in `build/temp.*/llama/bin/`; not in the wheels), which runs the backend
+without a server:
 
 ```bash
 turing-cpu bench --model m.gguf --prompt-tokens 512 --gen-tokens 128 --reps 3 [--seqs 8] [--gpu-layers -1]
