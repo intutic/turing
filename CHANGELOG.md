@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/). Releases before 1.6.0 are listed only as git tags (v0.1.0 to v1.5.0).
 
-## Unreleased
+## 2.2.0 - 2026-11-28
 
 ### Added
 - A CPU backend on llama.cpp's libllama (`turing serve --backend libllama --model file.gguf`; plan, decisions and

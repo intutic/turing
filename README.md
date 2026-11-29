@@ -12,13 +12,15 @@ every KV-cache or quantization change costs on real models.
 * **Checked against HuggingFace.** Logits match on 16 model types, and 13 GGUF files agree with llama.cpp.
 * **OpenAI, Anthropic and Ollama APIs on one port**, plus LangChain, LlamaIndex and LiteLLM clients.
 * **Runs where you work.** NVIDIA GPUs, Apple Silicon, x86 and ARM CPUs; pip, Docker, Helm or KServe.
+* **A CPU backend on llama.cpp** (`turing serve --backend libllama`, built from source): GGUF models on CPUs and
+  Apple GPUs behind the same APIs, including MoE models larger than RAM ([CPU backend](docs/cpu_backend.md)).
 * **Small enough to change.** Paged KV, Triton kernels, GPTQ and speculative decoding in a few Python modules, with
   the eval scripts to measure a change.
 
 [![Docs: Live](https://img.shields.io/badge/Documentation-intutic.github.io%2Fturing-blue.svg)](https://intutic.github.io/turing/)
 [![PyPI: turing-engine](https://img.shields.io/pypi/v/turing-engine.svg)](https://pypi.org/project/turing-engine/)
 [![Python 3.10–3.13](https://img.shields.io/badge/Python-3.10–3.13-blue.svg)](https://pypi.org/project/turing-engine/)
-[![Release: v2.1.1](https://img.shields.io/badge/Release-v2.1.1-blue.svg)](CHANGELOG.md)
+[![Release: v2.2.0](https://img.shields.io/badge/Release-v2.2.0-blue.svg)](CHANGELOG.md)
 [![License: BSL 1.1](https://img.shields.io/badge/License-BSL%201.1-green.svg)](LICENSE)
 [![Tests: 1507](https://img.shields.io/badge/Tests-1507-brightgreen.svg)](https://github.com/intutic/turing/actions)
 
@@ -61,8 +63,8 @@ Macs) pip builds it from the source package, which needs a C++20 compiler. From 
 
 Or run the server in Docker ([docs/docker.md](docs/docker.md)):
 ```bash
-docker run --rm -p 127.0.0.1:8000:8000 ghcr.io/intutic/turing:v2.1.1 --model smollm2
-docker run --rm --gpus all -p 127.0.0.1:8000:8000 ghcr.io/intutic/turing:v2.1.1-cuda --model Qwen/Qwen2.5-7B-Instruct --device cuda
+docker run --rm -p 127.0.0.1:8000:8000 ghcr.io/intutic/turing:v2.2.0 --model smollm2
+docker run --rm --gpus all -p 127.0.0.1:8000:8000 ghcr.io/intutic/turing:v2.2.0-cuda --model Qwen/Qwen2.5-7B-Instruct --device cuda
 ```
 
 ### 2. Chat in the terminal
