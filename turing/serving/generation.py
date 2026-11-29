@@ -79,6 +79,8 @@ def _image_bytes(part: Dict[str, Any]) -> bytes:
     head, _, data = url.partition(",")
     if not head.endswith(";base64"):
         raise bad_request("image data: URLs must be base64 (data:image/png;base64,...)")
+    if len(data) > 4 * -(-MAX_IMAGE_BYTES // 3):  # before decoding: no decoded copy of an oversized image
+        raise bad_request(f"an image is about {len(data) * 3 // 4} bytes; at most {MAX_IMAGE_BYTES}")
     try:
         raw = base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError) as e:

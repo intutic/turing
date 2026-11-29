@@ -254,3 +254,14 @@ def test_image_parts_become_media_markers():
         assert e.value.status_code == 400
     with pytest.raises(RequestRejected, match="at most 8 images"):  # a request's images are decoded together
         openai_media_messages([{"role": "user", "content": [img(png)] * 9}], "<M>")
+    import turing.serving.generation as generation
+
+    def no_decode(*a, **kw):
+        raise AssertionError("an oversized image was decoded")
+
+    with pytest.MonkeyPatch.context() as mp:  # the encoded length is checked before decoding
+        mp.setattr(generation, "MAX_IMAGE_BYTES", 30)
+        mp.setattr(generation.base64, "b64decode", no_decode)
+        with pytest.raises(RequestRejected, match="at most 30") as e:
+            openai_media_messages([{"role": "user", "content": [img(png + b"x" * 40)]}], "<M>")
+        assert e.value.status_code == 400

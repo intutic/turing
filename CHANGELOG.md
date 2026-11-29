@@ -58,7 +58,9 @@ All notable changes to this project are documented here. The format follows
   decoding) and 8 a request. A small file declaring a 40,000 x 40,000 image would have made the server allocate
   gigabytes, and bytes libmtmd's image decoder could not read went to its video decoder, which runs `ffprobe` where it
   is installed. Images are now decoded with stb_image directly. An image prompt is checked against the context,
-  image positions included, before the response starts.
+  image positions included, before the response starts. A base64 image's length is checked before it is decoded.
+- The libllama backend's queue is bounded: past 64 waiting requests, or 4 image requests (each holding up to
+  160 MB of images), a new request gets 503 with Retry-After, as Turing's own engine does past `max_waiting`.
 - `scripts/model_quality` runs model-written code inside an OS sandbox (macOS `sandbox-exec`, Linux bubblewrap): no
   network, no writes outside its directory, no reads of the home directory. Without a sandbox it does not run the code
   (`TURING_EVAL_UNSANDBOXED=1` runs it anyway).

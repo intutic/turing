@@ -130,6 +130,25 @@ def test_libllama_engine_serves_the_http_api(tmp_path):
         asyncio.run(engine.add_request(list(range(8)), 1000))  # the engine's own check, under the HTTP layer's
 
 
+def test_libllama_engine_queue_is_bounded(tmp_path):
+    """Requests run one at a time, so the rest wait: past max_waiting a new one gets 503 with Retry-After instead of
+    queueing without limit (each waiting request holds its prompt, an image request up to 160 MB of images)."""
+    import asyncio
+    from turing.serving.engine import RequestRejected
+    hf, _, engine = _engine(tmp_path)
+    engine.max_waiting = 2
+
+    async def run():
+        held = [await engine.add_request(PROMPT, 4) for _ in range(2)]  # the loop is not started: both wait
+        with pytest.raises(RequestRejected) as e:
+            await engine.add_request(PROMPT, 4)
+        return held, e.value
+
+    held, err = asyncio.run(run())
+    assert len(held) == 2 and err.status_code == 503 and err.retry_after == 1.0
+    assert len(engine.waiting_queue) == 2
+
+
 def test_libllama_engine_logits_processor_path(tmp_path):
     """A request with a logits processor (grammar, tools, thinking budget) samples in Python each step: banning HF's
     first greedy token changes the output to HF's greedy output under the same ban."""

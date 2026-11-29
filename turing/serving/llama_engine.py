@@ -19,7 +19,7 @@ from typing import AsyncGenerator, List, Optional
 import torch
 
 from turing.core.kv_cache import PAGE
-from turing.serving.engine import ContinuousBatchEngine, _eos_ids
+from turing.serving.engine import ContinuousBatchEngine, RequestRejected, _eos_ids
 
 
 class _Request:
@@ -115,7 +115,7 @@ class LlamaCppEngine:
 
     def __init__(self, path: str, tokenizer, name: str, metadata: Optional[dict] = None, n_ctx: int = 4096,
                  n_threads: int = 0, seed: int = 0, draft_tokens: int = 0, max_batch_size: int = 1,
-                 mmproj: Optional[str] = None, **llama_kwargs):
+                 mmproj: Optional[str] = None, max_waiting: int = 64, max_waiting_images: int = 4, **llama_kwargs):
         """tokenizer: None for libllama's own (LlamaTokenizer), as turing serve runs it.
         mmproj: the model's vision projector GGUF: chat requests may then carry images (one request at a time).
         metadata: the GGUF's key/values (GGUFReader(path, willneed=False).metadata), for the model's shape.
@@ -157,6 +157,10 @@ class LlamaCppEngine:
         self.lane_policy = None
         self.running_batch: List[_Request] = []
         self.waiting_queue: List[_Request] = []
+        # requests run one at a time and the rest wait, each holding its prompt and an image request up to 160 MB of
+        # images: past these a new one gets 503 with Retry-After, as ContinuousBatchEngine's max_waiting does
+        self.max_waiting, self.max_waiting_images = max_waiting, max_waiting_images
+        self._images_waiting = 0  # image requests admitted or being checked, not yet taken off the queue
         self.is_running = False
         self._seed = seed
         self._wake: Optional[asyncio.Event] = None
@@ -206,15 +210,27 @@ class LlamaCppEngine:
             raise bad_request("this model takes no images: start turing serve with --mmproj")
         if media is not None and self.max_batch_size > 1:  # shortcut: batched decode has no image prefill, add it when asked
             raise bad_request("image input runs one request at a time: start turing serve without --max-batch-size")
+        if len(self.waiting_queue) >= self.max_waiting:
+            raise RequestRejected(f"{len(self.waiting_queue)} requests already wait", status_code=503, retry_after=1.0)
+        if media is not None:
+            if self._images_waiting >= self.max_waiting_images:
+                raise RequestRejected(f"{self._images_waiting} image requests already wait", status_code=503,
+                                      retry_after=1.0)
+            self._images_waiting += 1
         positions = len(prompt_tokens)
-        if media is not None:  # images take positions of their own: count them before the response starts
-            try:
-                positions = await self._call(self.llm.media_positions, *media, MAX_IMAGE_PIXELS)
-            except ValueError as e:  # not an image, too many pixels, markers and images differ in number
-                raise bad_request(str(e)) from e
-        if positions + max_new_tokens > self.llm.n_ctx:
-            raise bad_request(context_exceeded(self.llm.n_ctx, positions, max_new_tokens)
-                              + " (turing serve --ctx sets the context)")
+        try:
+            if media is not None:  # images take positions of their own: count them before the response starts
+                try:
+                    positions = await self._call(self.llm.media_positions, *media, MAX_IMAGE_PIXELS)
+                except ValueError as e:  # not an image, too many pixels, markers and images differ in number
+                    raise bad_request(str(e)) from e
+            if positions + max_new_tokens > self.llm.n_ctx:
+                raise bad_request(context_exceeded(self.llm.n_ctx, positions, max_new_tokens)
+                                  + " (turing serve --ctx sets the context)")
+        except BaseException:
+            if media is not None:
+                self._images_waiting -= 1
+            raise
         req = _Request(prompt_tokens, max_new_tokens, temperature, top_k, top_p, logits_processor)
         req.media = media
         req.draft_tokens = self.default_draft_tokens if draft_tokens is None else draft_tokens
@@ -247,6 +263,8 @@ class LlamaCppEngine:
                 await self._wake.wait()
                 continue
             req = self.waiting_queue.pop(0)
+            if req.media is not None:
+                self._images_waiting -= 1
             if req.cancelled:
                 req.output_queue.put_nowait(None)
                 continue
